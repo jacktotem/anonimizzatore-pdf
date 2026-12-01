@@ -2036,10 +2036,15 @@ class ItIbanRecognizer(EntityRecognizer):
     battitura in un documento digitale resta comunque un dato da coprire.
     """
 
-    # IT + 2 cifre di controllo + CIN + 22 caratteri (ABI, CAB, conto),
-    # scritto di seguito o a gruppi separati da spazi.
+    # IT + 2 cifre di controllo + CIN + ABI (5) + CAB (5) + conto (12).
+    # Solo le tre scritture in uso: di seguito, a gruppi di quattro, oppure
+    # per componenti. Spazi liberi fra i caratteri farebbero scambiare per
+    # IBAN una partita IVA seguita da altri numeri ("IT01234567890 REA 123456").
+    _INIZIO = r"(?<![A-Za-z0-9])[I1l|]T"
     REGEX = re.compile(
-        r"(?<![A-Za-z0-9])[I1l|]T\s?[0-9OIl]{2}\s?[A-Z0-9](?:\s?[A-Z0-9]){22}(?![A-Za-z0-9])"
+        rf"{_INIZIO}[0-9OIl]{{2}}[A-Z0-9]{{23}}(?![A-Za-z0-9])"
+        rf"|{_INIZIO}[0-9OIl]{{2}}(?: [A-Z0-9]{{4}}){{5}} [A-Z0-9]{{3}}(?![A-Za-z0-9])"
+        rf"|{_INIZIO} ?[0-9OIl]{{2}} ?[A-Z0-9] ?[0-9OIlSB]{{5}} ?[0-9OIlSB]{{5}} ?[A-Z0-9]{{12}}(?![A-Za-z0-9])"
     )
     SCORE = 0.6
 
@@ -2055,7 +2060,7 @@ class ItIbanRecognizer(EntityRecognizer):
             return []
         trovati = []
         for m in self.REGEX.finditer(text):
-            coda = re.sub(r"\s", "", m.group())[5:]
+            coda = m.group().replace(" ", "")[5:]
             if sum(c.isdigit() for c in coda) >= 12:      # non una sequenza di parole maiuscole
                 trovati.append(RecognizerResult(entity_type="IBAN_CODE", start=m.start(),
                                                 end=m.end(), score=self.SCORE))

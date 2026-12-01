@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IBAN letto male.** Se l'OCR scambia una lettera dell'IBAN con una
   cifra ("IT42L…" letto "IT421…") le cifre di controllo non tornano e
   l'IBAN restava in chiaro senza avvisi. Un IBAN italiano viene ora
-  riconosciuto dalla forma, scritto di seguito o a gruppi, anche quando
-  il controllo non torna.
+  riconosciuto dalla forma (scritto di seguito, a gruppi di quattro o
+  per componenti) anche quando il controllo non torna.
 
 ### Added
 - **Ripresa di un lotto interrotto.** `batch ... --riprendi` continua nella

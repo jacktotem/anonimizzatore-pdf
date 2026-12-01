@@ -149,7 +149,8 @@ comando con le stesse opzioni aggiungendo `--riprendi`: i documenti già nel
 riepilogo non vengono rifatti e i nuovi risultati si aggiungono agli altri.
 
 Per i lotti lunghi tieni il computer acceso e collegato alla corrente: se va in
-sospensione il lavoro si ferma finché non si risveglia. Su macOS basta anteporre
+sospensione il lavoro si ferma, e la pagina in lettura in quel momento può
+risultare non letta. Su macOS basta anteporre
 `caffeinate -i` al comando; su Windows disattiva la sospensione automatica per
 la durata del lavoro.
 

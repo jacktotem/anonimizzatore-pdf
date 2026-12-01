@@ -262,6 +262,7 @@ def test_una_data_qualsiasi_non_diventa_data_di_nascita():
     ("sul conto IBAN 1T42L1234512345123456789012 e che", "1T42L1234512345123456789012"),   # I letta 1
     ("IBAN IT60X0542811101000000123456.", "IT60X0542811101000000123456"),                  # corretto
     ("IBAN: IT60 X054 2811 1010 0000 0123 456", "IT60 X054 2811 1010 0000 0123 456"),      # a gruppi
+    ("IBAN IT60 X 05428 11101 000000123456 intestato", "IT60 X 05428 11101 000000123456"), # per componenti
 ])
 def test_iban_italiano_riconosciuto_dalla_forma(testo, iban):
     trovati = app.ItIbanRecognizer().analyze(testo, ["IBAN_CODE"])
@@ -273,6 +274,10 @@ def test_iban_italiano_riconosciuto_dalla_forma(testo, iban):
     "pratica IT12 del registro generale",
     "IT60X0542811101000000123456789",                      # troppo lungo: non e' un IBAN italiano
     "IT42 TRIBUNALE DI ROVERETO SEZIONE CIVILE UDIENZA",   # parole, non un conto
+    # partita IVA seguita da altri numeri: non e' un IBAN scritto a pezzi
+    "P.IVA IT01234567890 REA 123456 TN 123 del 2024",
+    "P.IVA IT01234567890 REA TN 123456 CAP 38068 TEL 0464 555123 FAX 0464 555124",
+    "IT 12 A 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2",
 ])
 def test_iban_nessun_falso_positivo(testo):
     assert app.ItIbanRecognizer().analyze(testo, ["IBAN_CODE"]) == []
