@@ -1993,8 +1993,12 @@ class ItBirthDateRecognizer(EntityRecognizer):
     )
     REGEX = re.compile(
         r"(?:\b(?i:nat[oaie])(?:/[aei])?|\b[nN]\.(?=\s+(?:a|in|ad)\s+[A-ZÀ-Ý]))"
-        rf"(?:\s+(?i:a|in|ad)\s+{_LUOGO_INIZIO}(?:\s+{_LUOGO_SEGUITO}){{0,5}})?"
-        r"\s*,?\s*(?:(?i:il|in\s+data(?:\s+del)?|addì|lì)\s+|[lL]['’]\s*)?"
+        # [^\w\s]{0,2}: sulle scansioni sporche l'OCR mette virgolette o punti
+        # spuri attorno alla preposizione ("nato ‘a’ Rimini").
+        rf"(?:\s+[^\w\s]{{0,2}}(?i:a|in|ad)[^\w\s]{{0,2}}\s+{_LUOGO_INIZIO}(?:\s+{_LUOGO_SEGUITO}){{0,5}})?"
+        # Sulle scansioni l'OCR legge spesso "l'11/08/1975" come "1'11/08/1975"
+    # o "1l'8/3/1962": l'articolo eliso si accetta anche in queste forme.
+    r"\s*,?\s*(?:(?i:il|in\s+data(?:\s+del)?|addì|lì)\s+|[lL1I|]{1,2}\s?['’‘`´]\s*)?"
         rf"({_DATE_FULL_RE.pattern})"
     )
     REGEX_ETICHETTA = re.compile(
@@ -2020,6 +2024,47 @@ class ItBirthDateRecognizer(EntityRecognizer):
         return [RecognizerResult(entity_type="IT_BIRTH_DATE", start=a, end=b,
                                  score=self.SCORE)
                 for a, b in sorted(trovate)]
+
+
+class ItIbanRecognizer(EntityRecognizer):
+    """
+    IBAN italiano riconosciuto dalla forma, anche se le cifre di
+    controllo non tornano. Il riconoscitore predefinito scarta gli IBAN
+    che non superano il controllo: sulle scansioni basta una lettera
+    letta come cifra ("IT42L…" → "IT421…", "IT…" → "1T…") perché
+    l'IBAN resti in chiaro, senza alcun avviso. Un IBAN con un errore di
+    battitura in un documento digitale resta comunque un dato da coprire.
+    """
+
+    # IT + 2 cifre di controllo + CIN + ABI (5) + CAB (5) + conto (12).
+    # Solo le tre scritture in uso: di seguito, a gruppi di quattro, oppure
+    # per componenti. Spazi liberi fra i caratteri farebbero scambiare per
+    # IBAN una partita IVA seguita da altri numeri ("IT01234567890 REA 123456").
+    _INIZIO = r"(?<![A-Za-z0-9])[I1l|]T"
+    REGEX = re.compile(
+        rf"{_INIZIO}[0-9OIl]{{2}}[A-Z0-9]{{23}}(?![A-Za-z0-9])"
+        rf"|{_INIZIO}[0-9OIl]{{2}}(?: [A-Z0-9]{{4}}){{5}} [A-Z0-9]{{3}}(?![A-Za-z0-9])"
+        rf"|{_INIZIO} ?[0-9OIl]{{2}} ?[A-Z0-9] ?[0-9OIlSB]{{5}} ?[0-9OIlSB]{{5}} ?[A-Z0-9]{{12}}(?![A-Za-z0-9])"
+    )
+    SCORE = 0.6
+
+    def __init__(self):
+        super().__init__(supported_entities=["IBAN_CODE"],
+                         supported_language="it", name="ItIbanRecognizer")
+
+    def load(self):
+        pass
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        if entities and "IBAN_CODE" not in entities:
+            return []
+        trovati = []
+        for m in self.REGEX.finditer(text):
+            coda = m.group().replace(" ", "")[5:]
+            if sum(c.isdigit() for c in coda) >= 12:      # non una sequenza di parole maiuscole
+                trovati.append(RecognizerResult(entity_type="IBAN_CODE", start=m.start(),
+                                                end=m.end(), score=self.SCORE))
+        return trovati
 
 
 class ItDateRecognizer(EntityRecognizer):
@@ -2211,6 +2256,8 @@ def initialize_analyzer():
     registry.add_recognizer(ItLocalityRecognizer())
     # B5: numero civico e CAP
     registry.add_recognizer(ItStreetAddressRecognizer())
+    # IBAN italiano letto male dall'OCR (cifre di controllo che non tornano)
+    registry.add_recognizer(ItIbanRecognizer())
     # B6: il riconoscitore di telefoni predefinito copre US, GB, DE, FR,
     # IL, IN, CA, BR — non l'Italia: i numeri senza +39 venivano presi
     # solo se per caso validi in uno di quei Paesi.
@@ -3446,7 +3493,151 @@ def _rileggi_numero(img, parola, lang, dpi):
     return concorde
 
 
+def _spiana_fondo(img):
+    """Toglie ombre e luce non uniforme: divide la pagina per il suo sfondo."""
+    import numpy as np
+    from PIL import ImageFilter
+
+    piccola = img.copy()
+    piccola.thumbnail((400, 400))
+    # Il massimo locale cancella i tratti dei caratteri e lascia la carta.
+    fondo = piccola.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(6))
+    fondo = fondo.resize(img.size, Image.Resampling.BILINEAR)
+    pagina = np.asarray(img, dtype=np.float32)
+    sfondo = np.maximum(np.asarray(fondo, dtype=np.float32), 1)
+    return Image.fromarray(np.clip(pagina / sfondo * 255, 0, 255).astype(np.uint8))
+
+
+def _ripulisci_scansione(img):
+    """Immagine per la seconda lettura: fondo uniforme e puntini isolati rimossi."""
+    from PIL import ImageFilter
+
+    return _spiana_fondo(img).filter(ImageFilter.MedianFilter(3))
+
+
+_NL_DPI = 100               # risoluzione di lavoro del controllo
+_NL_MAX_SEQUENZE = 40000    # oltre: pagina troppo sporca per distinguere il testo
+_NL_PAROLA = 2.0            # larghezza minima di un frammento, in altezze di riga
+_NL_TOTALE = 8.0            # larghezza complessiva oltre la quale si segnala
+
+
+def _testo_non_letto(img, parole, dpi):
+    """
+    Cerca testo stampato che l'OCR non ha restituito.
+
+    Una lettura parziale non lascia tracce nei punteggi: su una pagina
+    con un'ombra laterale Tesseract legge bene la metà chiara e ignora
+    l'altra, e le parole lette hanno tutte buona confidenza. Qui si
+    guarda l'immagine: l'inchiostro fuori dai riquadri delle parole
+    lette, se ha la forma di righe di testo (alto come le parole lette,
+    largo almeno come una parola), è testo rimasto fuori dall'analisi.
+
+    Ritorna rettangoli nel sistema di coordinate di `img`. Linee, bordi
+    di tabella, puntini e macchie grandi (foto, firme, loghi) non hanno
+    quella forma e non vengono segnalati.
+    """
+    import numpy as np
+
+    if not parole:
+        return []        # pagina senza parole: è già segnalata come tale
+    scala = min(1.0, _NL_DPI / dpi)
+    larghezza, altezza = max(1, round(img.width * scala)), max(1, round(img.height * scala))
+    grigi = np.asarray(_spiana_fondo(img.resize((larghezza, altezza), Image.Resampling.BILINEAR)))
+    # Soglia di Otsu sulla pagina a fondo uniforme: separa inchiostro e carta
+    # anche quando l'inchiostro è sbiadito.
+    conteggi = np.bincount(grigi.ravel(), minlength=256).astype(np.float64)
+    livelli = np.arange(256)
+    peso = np.cumsum(conteggi)
+    somma = np.cumsum(conteggi * livelli)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        media_scura = somma / peso
+        media_chiara = (somma[-1] - somma) / (peso[-1] - peso)
+        separazione = peso * (peso[-1] - peso) * (media_scura - media_chiara) ** 2
+    soglia = int(np.nanargmax(separazione))
+    if media_chiara[soglia] - media_scura[soglia] < 40:
+        return []        # nessun contrasto: pagina vuota o uniforme
+    inchiostro = grigi <= soglia
+    if inchiostro.mean() > 0.35:
+        return []        # pagina in gran parte scura: non è testo su carta
+
+    scatole = [p["box"] for p in parole if p["box"].width > 0 and p["box"].height > 0]
+    # Su una pagina girata di 90 gradi le righe sono verticali: si lavora
+    # sulla trasposta, così il resto del controllo vede sempre righe orizzontali.
+    lunghe = [b for b in scatole if max(b.width, b.height) >= 2 * min(b.width, b.height)]
+    verticale = bool(lunghe) and sum(b.height > b.width for b in lunghe) > len(lunghe) / 2
+    letta = np.zeros_like(inchiostro)
+    spessori = []
+    for b in scatole:
+        spessore = (b.width if verticale else b.height) * scala
+        spessori.append(spessore)
+        margine = max(2, 0.4 * spessore)
+        letta[max(0, int(b.y0 * scala - margine)): int(b.y1 * scala + margine) + 1,
+              max(0, int(b.x0 * scala - margine)): int(b.x1 * scala + margine) + 1] = True
+    resto = inchiostro & ~letta
+    if verticale:
+        resto = resto.T
+    riga = min(40.0, max(6.0, float(np.median(spessori))))
+
+    # Unisce in orizzontale i caratteri vicini: ogni parola diventa una macchia.
+    unito = resto.copy()
+    for passo in range(1, max(2, round(0.7 * riga)) + 1):
+        unito[:, passo:] |= resto[:, :-passo]
+        unito[:, :-passo] |= resto[:, passo:]
+    sequenze = np.count_nonzero(unito[:, 1:] & ~unito[:, :-1]) + np.count_nonzero(unito[:, 0])
+    if sequenze > _NL_MAX_SEQUENZE:
+        return [fitz.Rect(0, 0, img.width, img.height)]   # troppo sporca: tutta da verificare
+
+    frammenti = []
+    for x0, y0, x1, y1, pixel in _connected_components(unito):
+        larga, alta = x1 - x0, y1 - y0
+        if (0.45 * riga <= alta <= 2.5 * riga and larga >= _NL_PAROLA * riga
+                and pixel >= 0.25 * larga * alta):
+            frammenti.append((x0, y0, x1, y1))
+    if sum(x1 - x0 for x0, _, x1, _ in frammenti) < _NL_TOTALE * riga:
+        return []
+    if verticale:
+        frammenti = [(y0, x0, y1, x1) for x0, y0, x1, y1 in frammenti]
+    return [fitz.Rect(x0 / scala, y0 / scala, x1 / scala, y1 / scala) for x0, y0, x1, y1 in frammenti]
+
+
+def _migliore_lettura(prima, rileggi, dpi):
+    """
+    `prima` è (parole, zone dubbie, immagine letta, ...). Se sull'immagine
+    resta testo non letto si riprova una volta sola con `rileggi()`, che
+    legge l'immagine ripulita; si tiene per intero la lettura che lascia
+    meno testo fuori (mai un misto: l'ordine delle parole serve al
+    riconoscimento dei nomi) e ciò che resta non letto finisce tra le
+    zone da verificare. Senza testo non letto la prima lettura resta
+    com'è.
+    """
+    def estensione(zone):
+        return sum(z.width * z.height for z in zone)
+
+    non_letto = _testo_non_letto(prima[2], prima[0], dpi)
+    if non_letto:
+        try:
+            seconda = rileggi()
+        except RuntimeError:
+            seconda = None       # resta la prima lettura, con le sue zone
+        if seconda is not None:
+            resto = _testo_non_letto(seconda[2], seconda[0], dpi)
+            if seconda[0] and estensione(resto) < estensione(non_letto):
+                prima, non_letto = seconda, resto
+    return (prima[0], list(prima[1]) + non_letto, *prima[2:])
+
+
 def _ocr_scansioni(img, dpi, lang, ritaglio):
+    lettura = _lettura_scansione(img, dpi, lang, ritaglio)
+    if not ritaglio:
+        # L'inclinazione si ristima sull'immagine ripulita: con un'ombra
+        # il profilo dell'inchiostro non la vede.
+        lettura = _migliore_lettura(
+            lettura, lambda: _lettura_scansione(_ripulisci_scansione(img), dpi, lang, ritaglio), dpi)
+    parole, zone, preparata, angolo = lettura
+    return parole, zone, preparata.size, angolo
+
+
+def _lettura_scansione(img, dpi, lang, ritaglio):
     angolo = _angolo_ocr(img)
     preparata = (img.rotate(angolo, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=255)
                  if angolo else img)
@@ -3473,7 +3664,7 @@ def _ocr_scansioni(img, dpi, lang, ritaglio):
             zone.append(parola["box"])
     zone.extend(p["box"] for p in parole if p["conf"] <= 30
                 and sum(c.isalnum() for c in p["text"]) >= 3)
-    return parole, zone, preparata.size, angolo
+    return parole, zone, preparata, angolo
 
 
 def _zona_ocr(rect, pagina):
@@ -3500,8 +3691,12 @@ def _ocr_page_words(src_page, dpi, lang, page_num, ui, *, profilo=False, area=No
             parole, dubbi, dimensioni, angolo = _ocr_scansioni(dritta, dpi, lang, area is not None)
             angolo += rotazione_pdf
         else:
-            parole = _leggi_ocr(img, lang, "")
-            dubbi, dimensioni, angolo = [], img.size, 0
+            def rileggi():
+                pulita = _ripulisci_scansione(img)
+                return _leggi_ocr(pulita, lang, ""), [], pulita
+
+            parole, dubbi, _ = _migliore_lettura((_leggi_ocr(img, lang, ""), [], img), rileggi, dpi)
+            dimensioni, angolo = img.size, 0
     except Exception as e:
         ui.warning(safe_error_message(f"OCR pagina {page_num}", e))
         return None, 0, []
@@ -4286,6 +4481,79 @@ def elenca_pdf_batch(origine, ricorsivo):
     return sorted(file)
 
 
+RIEPILOGO_BATCH = "riepilogo_riservato.csv"
+IMPOSTAZIONI_BATCH = "impostazioni_lotto.json"
+
+
+def _impostazioni_batch(origine, opzioni, termini):
+    """Ciò che deve restare uguale tra un lotto interrotto e la sua ripresa.
+    Della cartella di origine e dei termini si conserva solo l'impronta:
+    nella cartella dei risultati non finiscono né percorsi né termini."""
+    def impronta(testo):
+        return hashlib.sha256(testo.encode("utf-8")).hexdigest()
+
+    return {
+        "origine": impronta(str(origine)),
+        "ricorsivo": bool(opzioni.ricorsivo),
+        "ocr": opzioni.ocr,
+        "dpi": opzioni.dpi,
+        "firme": bool(opzioni.firme),
+        "termini": impronta("\n".join(termini)),
+    }
+
+
+def _stato_lotto(destinazione, impostazioni):
+    """
+    Legge un lotto interrotto: gli originali già presenti nel riepilogo,
+    i conteggi per esito e il numero più alto già usato per i file di
+    uscita. Solleva ValueError, con un messaggio per l'utente, se il
+    lotto non si può riprendere con queste opzioni.
+    """
+    import json
+
+    try:
+        salvate = json.loads((destinazione / IMPOSTAZIONI_BATCH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("questo lotto non si può riprendere: manca il file delle impostazioni "
+                         "(lotti creati fino alla versione 2.3.0)") from None
+    nomi = {"origine": "cartella di origine", "ricorsivo": "--ricorsivo", "ocr": "--ocr",
+            "dpi": "--dpi", "firme": "--firme", "termini": "--termini"}
+    diverse = [nome for chiave, nome in nomi.items() if salvate.get(chiave) != impostazioni[chiave]]
+    if diverse:
+        raise ValueError("per riprendere servono le stesse opzioni del lotto interrotto; "
+                         "sono cambiate: " + ", ".join(diverse))
+
+    riepilogo = destinazione / RIEPILOGO_BATCH
+    grezzo = riepilogo.read_bytes()
+    if grezzo and not grezzo.endswith(b"\n"):
+        # ultima riga scritta a metà: si toglie, quel file verrà rifatto
+        grezzo = grezzo[: grezzo.rfind(b"\n") + 1]
+        riepilogo.write_bytes(grezzo)
+    righe = list(csv.reader(StringIO(grezzo.decode("utf-8-sig"), newline=""), delimiter=";"))
+    if not righe:
+        raise ValueError("il riepilogo del lotto è vuoto o illeggibile: avvia un lotto nuovo")
+    fatti, conteggi, ultimo = set(), Counter(), 0
+    for riga in righe[1:]:
+        if len(riga) < 5:
+            continue
+        fatti.add(riga[0])
+        conteggi[riga[1]] += 1
+        numero = re.search(r"documento_(\d+)\.pdf$", riga[2])
+        if numero:
+            ultimo = max(ultimo, int(numero.group(1)))
+    # I numeri non si riusano mai: si riparte sopra il più alto, contando
+    # anche un file scritto senza la sua riga di riepilogo.
+    for cartella in ("pdf", "da_verificare"):
+        for file in (destinazione / cartella).iterdir():
+            if file.suffix == ".tmp":
+                file.unlink(missing_ok=True)
+                continue
+            numero = re.fullmatch(r"documento_(\d+)\.pdf", file.name)
+            if numero:
+                ultimo = max(ultimo, int(numero.group(1)))
+    return fatti, conteggi, ultimo
+
+
 def avvia_batch(argomenti):
     parser = argparse.ArgumentParser(
         prog="python app.py batch", description="Anonimizza in locale i PDF di una cartella.")
@@ -4298,6 +4566,8 @@ def avvia_batch(argomenti):
                         help="profilo Scansioni (predefinito con Tesseract), automatico, sempre o mai")
     parser.add_argument("--dpi", type=int, choices=(150, 200, 300, 400, 600), default=300)
     parser.add_argument("--firme", action="store_true", help="oscura firme e scritte a mano")
+    parser.add_argument("--riprendi", action="store_true",
+                        help="continua un lotto interrotto nella stessa cartella di destinazione")
     opzioni = parser.parse_args(argomenti)
     if not pymupdf_supported():
         parser.error(f"versione PyMuPDF non supportata: {PYMUPDF_VERSION}")
@@ -4309,8 +4579,14 @@ def avvia_batch(argomenti):
         destinazione = opzioni.destinazione.resolve()
         if not origine.is_dir():
             parser.error("la cartella di origine non esiste")
-        if destinazione.exists() or destinazione.is_relative_to(origine):
-            parser.error("scegli una nuova cartella di destinazione esterna all'origine")
+        if destinazione.is_relative_to(origine):
+            parser.error("scegli una cartella di destinazione esterna all'origine")
+        if opzioni.riprendi:
+            if not (destinazione / RIEPILOGO_BATCH).is_file():
+                parser.error("nessun lotto da riprendere nella cartella di destinazione")
+        elif destinazione.exists():
+            parser.error("scegli una nuova cartella di destinazione esterna all'origine "
+                         "(per continuare un lotto interrotto aggiungi --riprendi)")
         file = elenca_pdf_batch(origine, opzioni.ricorsivo)
         termini = []
         if opzioni.termini:
@@ -4321,35 +4597,66 @@ def avvia_batch(argomenti):
     if not file:
         parser.error("nessun PDF trovato nella cartella selezionata")
 
-    print(f"Caricamento motore di analisi per {len(file)} PDF…", flush=True)
+    impostazioni = _impostazioni_batch(origine, opzioni, termini)
+    fatti, conteggi, ultimo = set(), Counter(), 0
+    if opzioni.riprendi:
+        try:
+            fatti, conteggi, ultimo = _stato_lotto(destinazione, impostazioni)
+        except ValueError as exc:
+            parser.error(str(exc))
+        except OSError as exc:
+            parser.error(f"impossibile leggere il lotto interrotto ({type(exc).__name__})")
+
+    def nome_nel_riepilogo(sorgente):
+        # Il prefisso ./ mantiene i nomi di origine come testo anche in Excel.
+        return "./" + sorgente.relative_to(origine).as_posix()
+
+    da_fare = [sorgente for sorgente in file if nome_nel_riepilogo(sorgente) not in fatti]
+    if opzioni.riprendi:
+        print(f"Ripresa del lotto: {len(file) - len(da_fare)} PDF già nel riepilogo, "
+              f"{len(da_fare)} da elaborare.", flush=True)
+    print(f"Caricamento motore di analisi per {len(da_fare)} PDF…", flush=True)
     try:
         analyzer = initialize_analyzer()
     except Exception as exc:
         parser.error(f"motore di analisi non disponibile ({type(exc).__name__})")
 
-    conteggi = Counter()
     try:
-        destinazione.mkdir(mode=0o700)
-        (destinazione / "pdf").mkdir()
-        (destinazione / "da_verificare").mkdir()
-        with (destinazione / "riepilogo_riservato.csv").open("x", newline="", encoding="utf-8-sig") as report:
+        if opzioni.riprendi:
+            # In coda al riepilogo esistente, senza una seconda intestazione.
+            report = (destinazione / RIEPILOGO_BATCH).open("a", newline="", encoding="utf-8")
+        else:
+            import json
+
+            destinazione.mkdir(mode=0o700)
+            (destinazione / "pdf").mkdir()
+            (destinazione / "da_verificare").mkdir()
+            (destinazione / IMPOSTAZIONI_BATCH).write_text(
+                json.dumps({"versione": __version__, **impostazioni}, indent=1), encoding="utf-8")
+            report = (destinazione / RIEPILOGO_BATCH).open("x", newline="", encoding="utf-8-sig")
+        with report:
             writer = csv.writer(report, delimiter=";")
-            writer.writerow(["Originale", "Esito", "PDF", "Redazioni", "Dettagli"])
-            report.flush()
-            for indice, sorgente in enumerate(file, start=1):
+            if not opzioni.riprendi:
+                writer.writerow(["Originale", "Esito", "PDF", "Redazioni", "Dettagli"])
+                report.flush()
+            for posizione, sorgente in enumerate(da_fare, start=len(file) - len(da_fare) + 1):
+                ultimo += 1
                 try:
                     stato, uscita, redazioni, dettagli = anonimizza_file_batch(
-                        sorgente, destinazione, indice, analyzer, termini, opzioni)
+                        sorgente, destinazione, ultimo, analyzer, termini, opzioni)
                 except DocumentoNonElaborabile as exc:
                     stato, uscita, redazioni, dettagli = "errore", "", 0, str(exc)
                 except Exception as exc:
                     stato, uscita, redazioni, dettagli = "errore", "", 0, type(exc).__name__
-                # Il prefisso ./ mantiene i nomi di origine come testo anche in Excel.
-                writer.writerow(["./" + sorgente.relative_to(origine).as_posix(),
-                                 stato, uscita, redazioni, dettagli])
+                writer.writerow([nome_nel_riepilogo(sorgente), stato, uscita, redazioni, dettagli])
                 report.flush()
                 conteggi[stato] += 1
-                print(f"{indice}/{len(file)}  {stato}", flush=True)
+                print(f"{posizione}/{len(file)}  {stato}", flush=True)
+    except KeyboardInterrupt:
+        # Il file in lavorazione non ha una riga nel riepilogo: verrà rifatto.
+        print("\nInterrotto. Per continuare da dove si è fermato ripeti lo stesso comando "
+              "aggiungendo --riprendi.", flush=True)
+        return 130
     except OSError as exc:
         parser.error(f"impossibile scrivere i risultati ({type(exc).__name__})")
 

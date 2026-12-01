@@ -144,6 +144,16 @@ Su macOS, dalla cartella `mac`, puoi usare `./venv/bin/python app.py batch ...`.
 Su Windows, dalla cartella di installazione, usa `venv\Scripts\python.exe app.py batch ...`.
 La destinazione deve essere una cartella nuova, fuori dagli originali.
 
+Se il lavoro si interrompe (Ctrl+C, computer spento, errore), ripeti lo stesso
+comando con le stesse opzioni aggiungendo `--riprendi`: i documenti già nel
+riepilogo non vengono rifatti e i nuovi risultati si aggiungono agli altri.
+
+Per i lotti lunghi tieni il computer acceso e collegato alla corrente: se va in
+sospensione il lavoro si ferma, e la pagina in lettura in quel momento può
+risultare non letta. Su macOS basta anteporre
+`caffeinate -i` al comando; su Windows disattiva la sospensione automatica per
+la durata del lavoro.
+
 - Il comando usa le categorie attive di default nell'app e produce PDF con
   rettangoli neri. Elabora un documento alla volta, senza limite sul numero
   di file, con lo stesso limite di 100 MB per ciascun PDF.
@@ -158,6 +168,12 @@ La destinazione deve essere una cartella nuova, fuori dagli originali.
 - `riepilogo_riservato.csv` riporta per ogni originale l'esito, il nome della
   copia e le pagine o zone da verificare. Il riepilogo contiene i nomi degli
   originali, quindi va custodito separatamente dai PDF da condividere.
+- Una zona viene segnalata anche quando nella scansione c'è testo che l'OCR
+  non ha restituito, per esempio la parte di pagina in ombra vicino alla
+  rilegatura. In quel caso l'app riprova da sola su un'immagine ripulita
+  (fondo uniforme, puntini rimossi) e segnala solo ciò che resta non letto.
+- `impostazioni_lotto.json` serve alla ripresa: contiene le opzioni usate e
+  l'impronta della cartella di origine e dei termini, non i loro contenuti.
 - Codice di uscita `0` se tutti i file sono stati elaborati senza avvisi,
   `1` se ci sono file da verificare o con errore, `2` per errori di avvio.
 
