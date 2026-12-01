@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Scansioni con ombra o luce non uniforme.** Su una pagina con un lato
+  in ombra (rilegatura, foto fatta col telefono) l'OCR leggeva solo la
+  parte chiara: i dati della parte scura restavano in chiaro e nessun
+  avviso lo segnalava, in tutte le modalità OCR. Ora l'app controlla
+  sull'immagine se resta testo fuori dalle parole lette; se sì, rilegge
+  la pagina dopo averla ripulita (fondo uniforme, puntini rimossi,
+  inclinazione ristimata) e segnala tra le zone da verificare ciò che
+  ancora non è stato letto. Firme, tabelle, timbri e loghi non contano
+  come testo non letto.
+- **Data di nascita nelle scansioni.** L'OCR legge spesso "l'11/08/1975"
+  come "1'11/08/1975": la data dopo l'articolo eliso non veniva
+  riconosciuta. Ora viene oscurata anche in queste forme, e anche quando
+  lo sporco della scansione lascia segni attorno a "nato a".
+- **IBAN letto male.** Se l'OCR scambia una lettera dell'IBAN con una
+  cifra ("IT42L…" letto "IT421…") le cifre di controllo non tornano e
+  l'IBAN restava in chiaro senza avvisi. Un IBAN italiano viene ora
+  riconosciuto dalla forma, scritto di seguito o a gruppi, anche quando
+  il controllo non torna.
+
+### Added
+- **Ripresa di un lotto interrotto.** `batch ... --riprendi` continua nella
+  stessa cartella di destinazione: salta gli originali già nel riepilogo,
+  non riusa i numeri dei file e rifiuta opzioni diverse da quelle del
+  lotto interrotto. Con Ctrl+C il comando si ferma in ordine e indica come
+  riprendere.
+
 ## [2.3.0] - 2026-11-27
 
 ### Added

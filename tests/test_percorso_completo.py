@@ -740,6 +740,8 @@ def test_profilo_scansioni_segnala_il_numero_incerto_con_pagina_e_zona(tmp_path,
 
     monkeypatch.setattr(app, "_leggi_ocr", lettura_simulata)
     monkeypatch.setattr(app, "_angolo_ocr", lambda _: 0)
+    # la lettura e' simulata: il controllo sull'immagine vera non c'entra con questo test
+    monkeypatch.setattr(app, "_testo_non_letto", lambda *_: [])
     monkeypatch.setattr(app, "initialize_analyzer", AnalizzatoreFinto)
 
     assert app.avvia_batch([str(origine), str(destinazione)]) == 1
