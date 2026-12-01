@@ -87,13 +87,14 @@ main() {
         echo "✓ Librerie già allineate: nessun download necessario."
     fi
 
-    # --- 3. Icona sul Desktop ---
-    # Ha il comando di avvio scritto dentro: va rigenerata, altrimenti
-    # resterebbe quello della versione con cui è stata creata. Solo se
-    # l'icona c'è già: chi l'ha tolta non se la ritrova.
+    # --- 3. Icone sul Desktop ---
+    # Hanno il comando di avvio scritto dentro: vanno rigenerate, altrimenti
+    # resterebbe quello della versione con cui sono state create. Solo se
+    # l'icona dell'app c'è già: chi l'ha tolta non se la ritrova. Insieme
+    # all'icona dell'app viene creata (o rifatta) quella "Aggiorna".
     if [[ -d "$HOME/Desktop/Anonimizzatore PDF.app" && -f "$SCRIPT_DIR/crea-icona.sh" ]]; then
         bash "$SCRIPT_DIR/crea-icona.sh" > /dev/null
-        echo "✓ Icona sul Desktop aggiornata."
+        echo "✓ Icone sul Desktop aggiornate."
     fi
 
     local VERSIONE

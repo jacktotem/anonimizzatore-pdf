@@ -2,8 +2,11 @@
 # ============================================================
 # Anonimizzatore PDF - Icona sul Desktop (macOS)
 #
-# Crea (o ricrea) "Anonimizzatore PDF.app" sul Desktop: un piccolo
-# launcher che apre il Terminale e avvia l'app da questa cartella.
+# Crea (o ricrea) sul Desktop due piccoli launcher che aprono il
+# Terminale in questa cartella:
+#   "Anonimizzatore PDF.app"          avvia l'app;
+#   "Aggiorna Anonimizzatore PDF.app" lancia aggiorna.sh, così per
+#                                     aggiornare non si scrive nulla.
 # Lo chiamano installa.sh e aggiorna.sh; si può lanciare anche da solo
 # se l'icona è stata cancellata o la cartella è stata spostata.
 #
@@ -140,5 +143,70 @@ LAUNCHER
     echo "✅ App creata: $APP_PATH"
 }
 
+# Launcher dell'aggiornamento: stessa struttura di quello dell'app, ma
+# nel Terminale lancia aggiorna.sh, che mostra cosa fa e quando ha finito.
+# aggiorna.sh rigenera questi launcher mentre gira: non c'è conflitto,
+# perché il launcher ha già passato il comando al Terminale ed è uscito.
+create_update_bundle() {
+    local NOME="Aggiorna Anonimizzatore PDF"
+    local UPD_PATH="$HOME/Desktop/$NOME.app"
+
+    rm -rf "$UPD_PATH"
+    mkdir -p "$UPD_PATH/Contents/MacOS" "$UPD_PATH/Contents/Resources"
+
+    cat > "$UPD_PATH/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>launch</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.anonimizzatorepdf.aggiorna</string>
+    <key>CFBundleName</key>
+    <string>$NOME</string>
+    <key>CFBundleDisplayName</key>
+    <string>$NOME</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+</dict>
+</plist>
+EOF
+
+    {
+        echo '#!/bin/bash'
+        printf 'INSTALL_DIR=%q\n' "$SCRIPT_DIR"
+        cat <<'LAUNCHER'
+if [[ ! -f "$INSTALL_DIR/aggiorna.sh" ]]; then
+    osascript -e 'display alert "Errore" message "Non trovo la cartella del programma: è stata spostata o cancellata? Lancia di nuovo installa.sh." as critical'
+    exit 1
+fi
+
+osascript - "$INSTALL_DIR" <<'APPLESCRIPT'
+on run argv
+    set cartella to item 1 of argv
+    tell application "Terminal"
+        activate
+        do script "cd " & quoted form of cartella & " && bash aggiorna.sh"
+    end tell
+end run
+APPLESCRIPT
+LAUNCHER
+    } > "$UPD_PATH/Contents/MacOS/launch"
+
+    chmod +x "$UPD_PATH/Contents/MacOS/launch"
+
+    if [[ -f "$SCRIPT_DIR/AppIcon.icns" ]]; then
+        cp "$SCRIPT_DIR/AppIcon.icns" "$UPD_PATH/Contents/Resources/AppIcon.icns"
+    fi
+
+    echo "✅ App creata: $UPD_PATH"
+}
+
 generate_icon
 create_app_bundle
+create_update_bundle
