@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-01
+
 ### Security
 - **Scansioni con ombra o luce non uniforme.** Su una pagina con un lato
   in ombra (rilegatura, foto fatta col telefono) l'OCR leggeva solo la

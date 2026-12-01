@@ -36,7 +36,7 @@ from presidio_analyzer import (
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_analyzer.predefined_recognizers import PhoneRecognizer
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 # Limite per documento: il motore PDF lavora in memoria.
 MAX_PDF_BYTES = 100 * 1024 * 1024
 
