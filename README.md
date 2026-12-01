@@ -148,6 +148,11 @@ Se il lavoro si interrompe (Ctrl+C, computer spento, errore), ripeti lo stesso
 comando con le stesse opzioni aggiungendo `--riprendi`: i documenti già nel
 riepilogo non vengono rifatti e i nuovi risultati si aggiungono agli altri.
 
+Per i lotti lunghi tieni il computer acceso e collegato alla corrente: se va in
+sospensione il lavoro si ferma finché non si risveglia. Su macOS basta anteporre
+`caffeinate -i` al comando; su Windows disattiva la sospensione automatica per
+la durata del lavoro.
+
 - Il comando usa le categorie attive di default nell'app e produce PDF con
   rettangoli neri. Elabora un documento alla volta, senza limite sul numero
   di file, con lo stesso limite di 100 MB per ciascun PDF.
