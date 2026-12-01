@@ -116,3 +116,36 @@ def test_zip_esclude_i_pdf_con_avvisi_di_analisi():
     assert not at.exception
     assert "1 PDF da verificare" in _testi(at.warning)
     assert any("senza avvisi (1, ZIP)" in b.proto.label for b in at.get("download_button"))
+
+
+ESITO_AGGIORNAMENTO = {
+    "status": "update",
+    "tag": "v9.9.9",
+    "url": "https://github.com/jacktotem/anonimizzatore-pdf/releases/tag/v9.9.9",
+    "notes": "Novità di prova",
+    "installer": (
+        "AnonimizzatorePDF-Setup-v9.9.9.exe",
+        "https://github.com/jacktotem/anonimizzatore-pdf/releases/download/v9.9.9/"
+        "AnonimizzatorePDF-Setup-v9.9.9.exe",
+    ),
+}
+
+
+@pytest.mark.parametrize("piattaforma,atteso,assente", [
+    ("win32", "Scarica l'installer", "Aggiorna Anonimizzatore PDF"),
+    ("darwin", "Aggiorna Anonimizzatore PDF", "Scarica l'installer"),
+    ("linux", "Scarica dalla pagina release", "Scarica l'installer"),
+])
+def test_nuova_versione_mostra_i_passi_per_il_sistema(monkeypatch, piattaforma, atteso, assente):
+    # Primo giro col sistema vero: le librerie che leggono sys.platform
+    # all'import (sysconfig) si caricano prima di cambiarlo.
+    at = testing.AppTest.from_file(APP, default_timeout=180).run()
+    monkeypatch.setattr("sys.platform", piattaforma)
+    at.session_state["esito_aggiornamenti"] = ESITO_AGGIORNAMENTO
+    at.run()
+    assert not at.exception
+    testo = _testi(at.sidebar.markdown) + " " + _testi(at.sidebar.caption)
+    assert "v9.9.9" in _testi(at.sidebar.warning)
+    assert atteso in testo
+    assert assente not in testo
+    assert "Come aggiornare" in testo

@@ -37,6 +37,19 @@ def test_installer_trovato_tra_gli_allegati():
     )
 
 
+def test_installer_con_gli_allegati_reali_della_v2_3_1():
+    # Nomi e indirizzi come li restituisce GitHub per la release v2.3.1
+    reale = "https://github.com/jacktotem/anonimizzatore-pdf/releases/download/v2.3.1/"
+    assets = [
+        {"name": "AnonimizzatorePDF-Setup-v2.3.1.exe",
+         "browser_download_url": reale + "AnonimizzatorePDF-Setup-v2.3.1.exe"},
+        {"name": "AnonimizzatorePDF-Setup-v2.3.1.exe.sha256",
+         "browser_download_url": reale + "AnonimizzatorePDF-Setup-v2.3.1.exe.sha256"},
+    ]
+    assert installer_windows(assets) == (
+        "AnonimizzatorePDF-Setup-v2.3.1.exe", reale + "AnonimizzatorePDF-Setup-v2.3.1.exe")
+
+
 @pytest.mark.parametrize("assets", [
     None,
     [],

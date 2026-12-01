@@ -101,7 +101,7 @@ streamlit run src/app.py --server.address 127.0.0.1 --browser.gatherUsageStats f
 L'app include un pulsante **"Verifica aggiornamenti"** nella barra laterale: confronta la versione installata con l'ultima release su GitHub e dice come aggiornare sul computer in uso (contatta `api.github.com` solo su click esplicito, nessun dato viene inviato; l'app non scarica né esegue nulla da sola).
 
 - **Windows**: il pulsante mostra il link diretto all'installer della nuova versione. Chiudi l'app, apri il file scaricato e conferma: l'installer riconosce i componenti già presenti e l'aggiornamento richiede **circa un minuto** (non riscarica Python, Tesseract né il modello linguistico).
-- **macOS**: doppio clic su **"Aggiorna Anonimizzatore PDF"** sul Desktop. Si apre il Terminale, che mostra l'avanzamento e scrive «Fatto» alla fine; poi chiudi e riapri l'app. L'icona viene creata dall'installazione e dagli aggiornamenti a partire dalla versione 2.3.2; per arrivarci la prima volta, o se l'icona manca:
+- **macOS**: doppio clic su **"Aggiorna Anonimizzatore PDF"** sul Desktop. Si apre il Terminale, che mostra l'avanzamento e scrive «Fatto» alla fine; poi chiudi e riapri l'app. L'icona viene creata dall'installazione e dagli aggiornamenti nelle versioni successive alla 2.3.1; per il primo aggiornamento da una versione precedente, o se l'icona manca:
   ```bash
   cd anonimizzatore-pdf/mac
   ./aggiorna.sh

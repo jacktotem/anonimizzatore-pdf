@@ -91,7 +91,7 @@ Dopo l'installazione trovi sul **Desktop** un'icona blu con un lucchetto:
 **"Aggiorna Anonimizzatore PDF"** sul Desktop. Si apre il Terminale, che
 mostra l'avanzamento e scrive «Fatto» alla fine; poi chiudi e riapri l'app.
 
-Se l'icona non c'è (versioni precedenti alla 2.3.2, o icona cancellata):
+Se l'icona non c'è (installazione fatta con la 2.3.1 o prima, o icona cancellata):
 
 ```bash
 cd anonimizzatore-pdf/mac
