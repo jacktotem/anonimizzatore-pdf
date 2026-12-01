@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Aggiornare è più semplice.** Su Mac l'installazione e gli aggiornamenti
+  mettono sul Desktop l'icona "Aggiorna Anonimizzatore PDF": un doppio clic
+  apre il Terminale e porta il programma all'ultima versione, senza scrivere
+  comandi. Su Windows "Verifica aggiornamenti" mostra il link diretto
+  all'installer della nuova versione (solo se è un allegato di questo
+  repository) invece della pagina della release. In entrambi i casi l'app
+  spiega i passi per il sistema in uso; continua a non scaricare né
+  eseguire nulla da sola.
+
 ## [2.3.1] - 2026-12-01
 
 ### Security

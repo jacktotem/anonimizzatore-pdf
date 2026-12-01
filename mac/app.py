@@ -1679,10 +1679,50 @@ class ItRecipientNameRecognizer(EntityRecognizer):
 # vogliamo che anche il resto sia prevedibile). Il controllo contatta
 # esclusivamente api.github.com e non invia alcun dato: confronta la
 # versione locale con l'ultima release e mostra il link al download.
-# Nessun codice viene scaricato o eseguito.
+# Nessun codice viene scaricato o eseguito dall'app: su Windows il link
+# punta direttamente all'installer, che scarica il browser e avvia
+# l'utente; su Mac si aggiorna con l'icona "Aggiorna" sul Desktop.
 
 GITHUB_RELEASES_API = "https://api.github.com/repos/jacktotem/anonimizzatore-pdf/releases/latest"
 GITHUB_RELEASES_URL = "https://github.com/jacktotem/anonimizzatore-pdf/releases/latest"
+# Solo allegati di questo repository: un indirizzo diverso nella risposta
+# non diventa un link da cliccare.
+GITHUB_DOWNLOAD_PREFIX = "https://github.com/jacktotem/anonimizzatore-pdf/releases/download/"
+NOME_APP_AGGIORNA_MAC = "Aggiorna Anonimizzatore PDF"
+
+
+def installer_windows(assets):
+    """(nome, url) dell'installer Windows tra gli allegati di una release,
+    oppure None se manca o non viene da questo repository."""
+    for a in assets or []:
+        if not isinstance(a, dict):
+            continue
+        nome = str(a.get("name") or "")
+        url = str(a.get("browser_download_url") or "")
+        if (nome.startswith("AnonimizzatorePDF-Setup") and nome.endswith(".exe")
+                and url.startswith(GITHUB_DOWNLOAD_PREFIX) and url.endswith("/" + nome)):
+            return nome, url
+    return None
+
+
+def istruzioni_aggiornamento(piattaforma=None):
+    """Come si installa la nuova versione sul sistema su cui gira l'app."""
+    piattaforma = piattaforma or sys.platform
+    if piattaforma.startswith("win"):
+        return (
+            "**Come aggiornare:** chiudi l'app, poi apri il file scaricato. "
+            "Windows può chiedere conferma perché l'installer non è firmato. "
+            "L'aggiornamento dura circa un minuto e non riscarica Python né il "
+            "modello. Se l'app gira su un server condiviso, aggiorna chi lo gestisce."
+        )
+    if piattaforma == "darwin":
+        return (
+            f"**Come aggiornare:** fai doppio clic su **{NOME_APP_AGGIORNA_MAC}** "
+            "sul Desktop, aspetta il messaggio «Fatto», poi chiudi e riapri l'app. "
+            "Se l'icona non c'è, apri il Terminale nella cartella `mac` e lancia "
+            "`./aggiorna.sh`."
+        )
+    return "**Come aggiornare:** segui le istruzioni nella pagina della release."
 
 
 def parse_version(tag):
@@ -1695,7 +1735,8 @@ def check_for_updates(timeout=6):
     """
     Interroga GitHub per l'ultima release. Ritorna un dict:
       {"status": "latest"}                      → già aggiornato
-      {"status": "update", "tag", "url", "notes"} → nuova versione
+      {"status": "update", "tag", "url", "notes", "installer"} → nuova versione
+                 (installer: (nome, url) dell'exe Windows, o None)
       {"status": "error", "detail"}             → offline / errore
     """
     import json
@@ -1719,6 +1760,7 @@ def check_for_updates(timeout=6):
                 "tag": latest_tag,
                 "url": data.get("html_url") or GITHUB_RELEASES_URL,
                 "notes": (data.get("body") or "").strip()[:800],
+                "installer": installer_windows(data.get("assets")),
             }
         return {"status": "latest", "tag": latest_tag}
     except Exception as e:
@@ -4851,7 +4893,15 @@ with st.sidebar:
             st.success(f"✅ Sei già all'ultima versione ({__version__}).")
         elif esito_agg["status"] == "update":
             st.warning(f"📦 È disponibile la versione **{esito_agg['tag']}**")
-            st.markdown(f"➡️ [Scarica dalla pagina release]({esito_agg['url']})")
+            installer = esito_agg.get("installer")
+            if sys.platform.startswith("win") and installer:
+                st.markdown(f"⬇️ [Scarica l'installer ({installer[0]})]({installer[1]})")
+                st.caption(f"Oppure apri la [pagina della release]({esito_agg['url']}).")
+            elif sys.platform == "darwin":
+                st.caption(f"Le novità sono nella [pagina della release]({esito_agg['url']}).")
+            else:
+                st.markdown(f"➡️ [Scarica dalla pagina release]({esito_agg['url']})")
+            st.markdown(istruzioni_aggiornamento())
             if esito_agg.get("notes"):
                 with st.expander("Novità della versione"):
                     st.markdown(esito_agg["notes"])

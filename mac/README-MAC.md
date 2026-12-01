@@ -87,16 +87,20 @@ Dopo l'installazione trovi sul **Desktop** un'icona blu con un lucchetto:
 
 ## 🔧 Aggiornamenti
 
-**Se hai scaricato l'app con `git clone`:**
+**Se hai scaricato l'app con `git clone`:** doppio clic su
+**"Aggiorna Anonimizzatore PDF"** sul Desktop. Si apre il Terminale, che
+mostra l'avanzamento e scrive «Fatto» alla fine; poi chiudi e riapri l'app.
+
+Se l'icona non c'è (versioni precedenti alla 2.3.2, o icona cancellata):
 
 ```bash
 cd anonimizzatore-pdf/mac
 ./aggiorna.sh
 ```
 
-Lo script porta il programma all'ultima versione rilasciata, allinea le
-librerie se sono cambiate e rigenera l'icona sul Desktop. Di solito ci
-mette pochi secondi.
+In entrambi i casi il programma passa all'ultima versione rilasciata, le
+librerie vengono allineate se sono cambiate e le icone sul Desktop
+rigenerate. Di solito ci vogliono pochi secondi.
 
 **Se hai scaricato lo zip:** scarica lo zip della nuova versione dalla
 [pagina delle release](https://github.com/jacktotem/anonimizzatore-pdf/releases/latest),
