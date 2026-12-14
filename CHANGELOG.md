@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Parole lette male coperte se hanno la forma di un dato.** Sulle
+  scansioni l'OCR restituisce con confidenza bassissima le parole battute a
+  macchina sopra le righe puntinate dei moduli: venivano solo contate, e il
+  nome e la data di nascita di un garante restavano in chiaro. Ora le
+  parole lette male che contengono cifre o hanno la forma di un nome
+  (iniziale maiuscola) vengono coperte con un rettangolo nero, anche nei
+  riquadri immagine dei PDF digitali e in pseudonimizzazione; nel
+  riepilogo compaiono come "Lettura OCR incerta". Timbri, loghi e bordi
+  di tabella che l'OCR restituisce come parole (molto più alti delle righe
+  o con caratteri larghissimi) restano esclusi. Le zone restano segnalate
+  da verificare. Vale in tutte le modalità OCR, non solo nel profilo
+  Scansioni. Costo misurato su pagine di prova: circa due parole comuni
+  annerite in più ogni cento.
+- **Indirizzo coperto per intero.** Si copriva il civico e il CAP ma non il
+  nome della via ("via ***** n. **" lasciava leggere la strada). Ora si
+  copre anche il nome; resta leggibile solo "via", "piazza" e simili.
+- **Coordinate bancarie in tabella.** Nelle caselle CIN/ABI/CAB/conto l'OCR
+  spezza il numero di conto e l'IBAN non veniva più riconosciuto: ora sì,
+  quando CIN, ABI e CAB sono al loro posto. Si riconosce anche il numero di
+  conto dopo la sua etichetta ("conto n.", "c/c", "conto corrente"), che
+  negli estratti conto compare senza IBAN: rientra nella casella IBAN.
+- **Data di nascita nei moduli.** "MOSER ADRIANO N. 12/3/58" (anche con i
+  puntini della riga letti come punti) ora è riconosciuta; "sentenza n.",
+  "fattura n.", "prot. n." e simili restano numeri di atti.
+
 ### Changed
 - **Aggiornare è più semplice.** Su Mac l'installazione e gli aggiornamenti
   mettono sul Desktop l'icona "Aggiorna Anonimizzatore PDF": un doppio clic

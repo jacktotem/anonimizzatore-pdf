@@ -13,6 +13,7 @@ import fitz  # PyMuPDF
 import csv
 import hashlib
 import math
+import statistics
 import os
 import re
 import sys
@@ -2047,6 +2048,25 @@ class ItBirthDateRecognizer(EntityRecognizer):
         r"\b(?i:data\s+(?:di\s+)?nascita)\s*[:\-–]?\s*"
         rf"({_DATE_FULL_RE.pattern})"
     )
+    # Nei moduli battuti a macchina: "ROSSI MARIO N. 12/3/58". La "N."
+    # deve seguire cognome e nome (due parole con la maiuscola) e precedere
+    # subito una data completa; sulle righe puntinate l'OCR legge i
+    # puntini come punti ("N....12/3/58"). "Sentenza n. 12/3/2021" e
+    # simili sono numeri di atti, non nascite.
+    REGEX_N = re.compile(
+        r"(?P<nome1>[A-ZÀ-Ý][A-Za-zÀ-ÿ'’]+)[\s.,]{1,4}(?P<nome2>[A-ZÀ-Ý][A-Za-zÀ-ÿ'’]+)"
+        r"[\s.,]{1,6}[nN]\.[\s.]{0,8}"
+        rf"({_DATE_FULL_RE.pattern})"
+    )
+    _NON_NOMI = frozenset({
+        "sentenza", "ordinanza", "decreto", "fattura", "protocollo", "prot",
+        "delibera", "determina", "ricorso", "pratica", "verbale", "atto",
+        "rep", "repertorio", "raccolta", "registro", "nota", "lettera",
+        "circolare", "legge", "art", "articolo", "pos", "posizione", "doc",
+        "presentazione", "distinta", "ricevuta", "bolla", "assegno", "effetto",
+        "effetti", "bonifico", "disposizione", "operazione", "ordine", "contratto",
+        "mandato", "richiesta", "domanda", "rif", "riferimento", "conto", "fido",
+    })
     SCORE = 0.9
 
     def __init__(self):
@@ -2063,6 +2083,12 @@ class ItBirthDateRecognizer(EntityRecognizer):
         for regex in (self.REGEX, self.REGEX_ETICHETTA):
             for m in regex.finditer(text):
                 trovate[(m.start(1), m.end(1))] = None
+        for m in self.REGEX_N.finditer(text):
+            # Cognome e nome prima della "N.": due parole con la maiuscola,
+            # nessuna delle quali è un tipo di documento ("Distinta
+            # Presentazione n. 12/03/02" è un numero di distinta).
+            if not {m.group("nome1").casefold(), m.group("nome2").casefold()} & self._NON_NOMI:
+                trovate[(m.start(3), m.end(3))] = None
         return [RecognizerResult(entity_type="IT_BIRTH_DATE", start=a, end=b,
                                  score=self.SCORE)
                 for a, b in sorted(trovate)]
@@ -2087,6 +2113,13 @@ class ItIbanRecognizer(EntityRecognizer):
         rf"{_INIZIO}[0-9OIl]{{2}}[A-Z0-9]{{23}}(?![A-Za-z0-9])"
         rf"|{_INIZIO}[0-9OIl]{{2}}(?: [A-Z0-9]{{4}}){{5}} [A-Z0-9]{{3}}(?![A-Za-z0-9])"
         rf"|{_INIZIO} ?[0-9OIl]{{2}} ?[A-Z0-9] ?[0-9OIlSB]{{5}} ?[0-9OIlSB]{{5}} ?[A-Z0-9]{{12}}(?![A-Za-z0-9])"
+        # Nelle tabelle delle coordinate bancarie ogni componente sta in
+        # una casella: l'OCR le legge separate da spazi o barre e spesso
+        # spezza il numero di conto, la cui coda finisce più avanti nel
+        # testo. Con CIN, ABI e CAB al loro posto la forma è inconfondibile
+        # anche se del conto restano solo le prime 8 cifre.
+        rf"|{_INIZIO}[ |]{{1,3}}[0-9OIl]{{2}}[ |]{{1,3}}[A-Z][ |]{{1,3}}[0-9OIlSB]{{5}}[ |]{{1,3}}[0-9OIlSB]{{5}}"
+        r"[ |]{1,3}[A-Z0-9]{8,12}(?![A-Za-z0-9])"
     )
     SCORE = 0.6
 
@@ -2107,6 +2140,37 @@ class ItIbanRecognizer(EntityRecognizer):
                 trovati.append(RecognizerResult(entity_type="IBAN_CODE", start=m.start(),
                                                 end=m.end(), score=self.SCORE))
         return trovati
+
+
+class ItBankAccountRecognizer(EntityRecognizer):
+    """
+    Numero di conto corrente dopo la sua etichetta ("conto n. 000000123456",
+    "c/c 1234567"). Negli estratti conto il numero compare da solo, senza
+    l'IBAN, e identifica il correntista quanto l'IBAN: per questo rientra
+    nella casella IBAN. Servono almeno 6 cifre: "conto n. 3" è un elenco.
+    """
+
+    REGEX = re.compile(
+        r"\b(?:(?i:c/c|conto\s+corrente)\s*(?i:n\.?|nr\.?|n°|numero)?"
+        r"|(?i:conto)\s*(?i:n\.?|nr\.?|n°|numero)(?![a-z]))\s*[:.]?\s*"
+        r"(\d(?:[\d ]{4,18})\d)(?![\d/])"
+    )
+    SCORE = 0.6
+
+    def __init__(self):
+        super().__init__(supported_entities=["IBAN_CODE"],
+                         supported_language="it", name="ItBankAccountRecognizer")
+
+    def load(self):
+        pass
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        if entities and "IBAN_CODE" not in entities:
+            return []
+        return [RecognizerResult(entity_type="IBAN_CODE", start=m.start(1), end=m.end(1),
+                                 score=self.SCORE)
+                for m in self.REGEX.finditer(text)
+                if sum(c.isdigit() for c in m.group(1)) >= 6]
 
 
 class ItDateRecognizer(EntityRecognizer):
@@ -2218,7 +2282,7 @@ class ItLocalityRecognizer(EntityRecognizer):
 
 class ItStreetAddressRecognizer(EntityRecognizer):
     """
-    B5: numero civico e CAP di un indirizzo.
+    B5: nome della via, numero civico e CAP di un indirizzo.
 
     La casella "Località e indirizzi" oscurava il nome della via e il
     comune ma lasciava "27/B, 38051": abbastanza, con il resto dell'atto,
@@ -2236,7 +2300,7 @@ class ItStreetAddressRecognizer(EntityRecognizer):
     _ODONIMO = (r"(?:[A-ZÀ-Ý][\w'’\-.]*"
                 r"|(?:di|del|della|dello|dei|degli|delle|de)(?=\s+[A-ZÀ-Ý]))")
     REGEX = re.compile(
-        rf"\b{_STRADA}\s+{_ODONIMO}(?:\s+{_ODONIMO}){{0,4}}?"
+        rf"\b{_STRADA}\s+(?P<odonimo>{_ODONIMO}(?:\s+{_ODONIMO}){{0,4}}?)"
         r"\s*,?\s*(?:(?i:n\.?|nr\.?|num\.?|civico)\s*)?"
         r"(?P<civico>\d{1,4}(?:\s?/\s?[A-Za-z0-9]{1,3}|[A-Za-z](?![A-Za-zÀ-ÿ]))?)(?!\d)"
         r"(?:\s*[,\-–]?\s*(?P<cap>\d{5})(?!\d))?"
@@ -2255,7 +2319,10 @@ class ItStreetAddressRecognizer(EntityRecognizer):
             return []
         risultati = []
         for m in self.REGEX.finditer(text):
-            for gruppo in ("civico", "cap"):
+            # Il nome della via si copre insieme al civico: "via ***** n. **"
+            # lasciava leggere la strada, e in un paese piccolo la strada
+            # basta a ritrovare la casa. Resta leggibile solo "via".
+            for gruppo in ("odonimo", "civico", "cap"):
                 if m.group(gruppo):
                     risultati.append(RecognizerResult(
                         entity_type="IT_ADDRESS", start=m.start(gruppo),
@@ -2300,6 +2367,7 @@ def initialize_analyzer():
     registry.add_recognizer(ItStreetAddressRecognizer())
     # IBAN italiano letto male dall'OCR (cifre di controllo che non tornano)
     registry.add_recognizer(ItIbanRecognizer())
+    registry.add_recognizer(ItBankAccountRecognizer())
     # B6: il riconoscitore di telefoni predefinito copre US, GB, DE, FR,
     # IL, IN, CA, BR — non l'Italia: i numeri senza +39 venivano presi
     # solo se per caso validi in uno di quei Paesi.
@@ -3131,6 +3199,13 @@ def apply_text_redactions(page, analysis, custom_terms, known_person_tokens,
         redacted_word_idx.add(idx)
         _log(prop_type, display, "—", code, (idx,))
 
+    # Parole dei riquadri immagine lette male ma con la forma di un dato
+    # (vedi apply_scanned_redactions, passo 5).
+    for w in analysis.get("incerte", []):
+        piano.append({"rect": w["rect"], "fill": (0, 0, 0), "tutto": True})
+        _log(TIPO_LETTURA_INCERTA, w["text"], f"{w['conf']:.0f}%", None)
+        log[-1]["Metodo"] = "OCR"
+
     # 5. R-23: firme incollate come immagine nei PDF digitali. Sempre
     #    rettangolo nero, anche in pseudonimizzazione (come sulle
     #    scansioni: una firma non ha un testo da accoppiare a un codice).
@@ -3718,6 +3793,48 @@ def _zona_ocr(rect, pagina):
     return f"{riga} / {colonna}"
 
 
+TIPO_LETTURA_INCERTA = "LETTURA OCR INCERTA (coperta per prudenza)"
+
+
+def sembra_un_dato(testo):
+    """
+    Parola letta male che potrebbe essere un dato personale: contiene
+    almeno due cifre (pezzi di IBAN, codici, date, numeri di conto)
+    oppure ha la forma di un nome (almeno tre lettere, la prima
+    maiuscola, quasi solo lettere). Serve per le parole che l'OCR
+    restituisce con confidenza troppo bassa per riconoscerle: se ne
+    conosce la posizione ma non il testo esatto.
+    """
+    pulito = testo.strip(_TOKEN_PUNCT + "|‘’“”«»")
+    if sum(c.isdigit() for c in pulito) >= 2:
+        return True
+    lettere = sum(c.isalpha() for c in pulito)
+    return (lettere >= 3 and pulito[:1].isupper()
+            and lettere >= 0.8 * len(pulito))
+
+
+_INCERTA_MAX_H = 2.5       # altezza oltre 2,5 volte quella tipica: timbro, logo, bordo
+_INCERTA_MAX_PASSO = 3.5   # larghezza per carattere oltre 3,5 volte la tipica
+
+
+def _solo_forma_di_testo(incerte, parole):
+    """
+    Tiene le parole incerte con le proporzioni di una riga di testo. Su
+    scansioni vere l'OCR restituisce come "parole" incerte anche timbri,
+    loghi e bordi di tabella: alti molte righe o larghi molto più dei
+    caratteri che dichiarano. Non sono dati, e annerirli toglie leggibilità
+    alla pagina (R-21, stesso principio). Senza parole affidabili per un
+    confronto si tengono tutte.
+    """
+    if len(parole) < 5:
+        return incerte
+    altezza = statistics.median(p["h"] for p in parole)
+    passo = statistics.median(p["w"] / max(1, len(p["text"])) for p in parole)
+    return [p for p in incerte
+            if p["h"] <= _INCERTA_MAX_H * altezza
+            and p["w"] / max(1, len(p["text"])) <= _INCERTA_MAX_PASSO * passo]
+
+
 def _ocr_page_words(src_page, dpi, lang, page_num, ui, *, profilo=False, area=None):
     """Riporta le coordinate dell'OCR nei pixel del render originale e nel PDF."""
     zoom = dpi / 72
@@ -3741,7 +3858,7 @@ def _ocr_page_words(src_page, dpi, lang, page_num, ui, *, profilo=False, area=No
             dimensioni, angolo = img.size, 0
     except Exception as e:
         ui.warning(safe_error_message(f"OCR pagina {page_num}", e))
-        return None, 0, []
+        return None, 0, [], []
 
     # Trasformazione inversa della rotazione centrata di Pillow.
     seno, coseno = math.sin(math.radians(angolo)), math.cos(math.radians(angolo))
@@ -3751,23 +3868,32 @@ def _ocr_page_words(src_page, dpi, lang, page_num, ui, *, profilo=False, area=No
     al_pdf = fitz.Matrix(1 / zoom, 0, 0, 1 / zoom, pix.x / zoom, pix.y / zoom)
     limiti = fitz.Rect(0, 0, img.width, img.height)
     words = []
+    incerte = []
     scartate = 0
     for parola in parole:
-        if parola["conf"] <= 30:
-            scartate += sum(c.isalpha() for c in parola["text"]) >= 3
-            continue
         box = (parola["box"] * inversa) & limiti
         if box.is_empty:
             continue
         rect = fitz.Rect(box.x0 - 2, box.y0 - 2, box.x1 + 2, box.y1 + 2) & limiti
-        words.append({**parola, "x": math.floor(box.x0), "y": math.floor(box.y0),
-                      "w": math.ceil(box.x1) - math.floor(box.x0),
-                      "h": math.ceil(box.y1) - math.floor(box.y0),
-                      "rect": rect * al_pdf * src_page.derotation_matrix})
+        voce = {**parola, "x": math.floor(box.x0), "y": math.floor(box.y0),
+                "w": math.ceil(box.x1) - math.floor(box.x0),
+                "h": math.ceil(box.y1) - math.floor(box.y0),
+                "rect": rect * al_pdf * src_page.derotation_matrix}
+        if parola["conf"] <= 30:
+            # Letta troppo male per entrare nell'analisi: il testo è
+            # spesso sbagliato e falserebbe il riconoscimento dei nomi.
+            # La posizione però è giusta: si tiene da parte, e se la
+            # parola ha la forma di un dato viene coperta lo stesso.
+            scartate += sum(c.isalpha() for c in parola["text"]) >= 3
+            if sembra_un_dato(parola["text"]):
+                incerte.append(voce)
+            continue
+        words.append(voce)
+    incerte = _solo_forma_di_testo(incerte, words)
     zone = {_zona_ocr(((box * inversa) & limiti) * al_pdf, src_page.rect) for box in dubbi}
     if area is not None and not words:
         zone.add(_zona_ocr(clip, src_page.rect))
-    return words, scartate, sorted(zone)
+    return words, scartate, sorted(zone), incerte
 
 
 def analyze_scanned_page(src_page, selected_entities, analyzer, min_score,
@@ -3779,7 +3905,7 @@ def analyze_scanned_page(src_page, selected_entities, analyzer, min_score,
     del documento. Il dict restituito ha le stesse chiavi di
     analyze_text_page(), per poter riusare i filtri a valle.
     """
-    words, ocr_scartate, zone = _ocr_page_words(
+    words, ocr_scartate, zone, incerte = _ocr_page_words(
         src_page, dpi, lang, page_num, ui, profilo=profilo, area=area)
 
     empty = {
@@ -3790,6 +3916,7 @@ def analyze_scanned_page(src_page, selected_entities, analyzer, min_score,
         "failed": words is None,
         "ocr_scartate": ocr_scartate,
         "zone_ocr": zone,
+        "incerte": incerte,
     }
     if not words:
         return empty
@@ -3893,6 +4020,7 @@ def analyze_scanned_page(src_page, selected_entities, analyzer, min_score,
         "failed": failed,
         "ocr_scartate": ocr_scartate,
         "zone_ocr": zone,
+        "incerte": incerte,
     }
 
 
@@ -3916,6 +4044,7 @@ def _aggiungi_ocr_immagini(analysis, page, selected_entities, analyzer, min_scor
         if ocr["failed"]:
             zone.add(_zona_ocr(area * page.rotation_matrix, page.rect))
             continue
+        analysis.setdefault("incerte", []).extend(ocr["incerte"])
         if not ocr["entries"]:
             continue
         separatore = "\n\n"
@@ -4077,6 +4206,15 @@ def apply_scanned_redactions(src_page, out_doc, analysis, custom_terms,
             draw_redaction([w], code)
             drawn_idx.add(idx)
             _log_ocr(prop_type, display, "—", code)
+
+    # 5. Parole lette con confidenza troppo bassa per riconoscerle ma
+    #    con la forma di un dato (cifre, o maiuscola iniziale): il testo
+    #    è inaffidabile, la posizione no. Sempre rettangolo nero, come le
+    #    firme: un codice di pseudonimizzazione per un testo letto male
+    #    accoppierebbe la parola sbagliata.
+    for w in analysis.get("incerte", []):
+        draw_redaction([w])
+        _log_ocr(TIPO_LETTURA_INCERTA, w["text"], f"{w['conf']:.0f}%", None)
 
     img_bytes = BytesIO()
     img.save(img_bytes, format="JPEG", quality=85, optimize=True)
