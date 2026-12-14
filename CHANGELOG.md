@@ -29,6 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quando CIN, ABI e CAB sono al loro posto. Si riconosce anche il numero di
   conto dopo la sua etichetta ("conto n.", "c/c", "conto corrente"), che
   negli estratti conto compare senza IBAN: rientra nella casella IBAN.
+- **Scansioni difficili ripulite prima dell'OCR.** Sui moduli il testo
+  battuto sopra le righe puntinate veniva saltato; sulle stampe ad aghi e
+  sulle pagine stampate in piccolo l'OCR restituiva parole sbagliate o solo
+  rumore, senza alcun avviso, perché non restava "testo non letto". Ora, se
+  la lettura lascia testo fuori o è debole (poche parole lette con
+  sicurezza), il profilo Scansioni rilegge la pagina dopo aver tolto le
+  righe dei moduli, e poi a metà risoluzione con i puntini degli aghi
+  fusi in tratti pieni; tiene la lettura migliore, misurata sempre
+  sull'immagine originale. Riconosciuto anche l'IBAN a gruppi di quattro
+  letto con qualche carattere sbagliato. Le pagine difficili richiedono
+  più tempo.
 - **Data di nascita nei moduli.** "MOSER ADRIANO N. 12/3/58" (anche con i
   puntini della riga letti come punti) ora è riconosciuta; "sentenza n.",
   "fattura n.", "prot. n." e simili restano numeri di atti.

@@ -212,3 +212,90 @@ def test_timbri_e_bordi_letti_come_parole_incerte_non_si_anneriscono():
     assert app._solo_forma_di_testo([nome, timbro, bordo], parole) == [nome]
     # senza abbastanza parole affidabili per un confronto si tengono tutte
     assert app._solo_forma_di_testo([nome, timbro], parole[:2]) == [nome, timbro]
+
+
+# ------------------------------------------------------------
+# Pulizia dell'immagine prima dell'OCR (righe puntinate, stampe ad aghi)
+# ------------------------------------------------------------
+
+from PIL import ImageDraw  # noqa: E402
+
+
+def _lettere(disegno, y, x0=200, n=12):
+    """Blocchi alti come lettere di 12 punti a 300 dpi, con gli spazi fra le parole."""
+    for k in range(n):
+        x = x0 + k * 70 + (k // 4) * 40
+        disegno.rectangle([x, y, x + 45, y + 45], fill=0)
+
+
+def test_righe_puntinate_tolte_e_lettere_conservate():
+    img = Image.new("L", (2000, 600), 255)
+    disegno = ImageDraw.Draw(img)
+    _lettere(disegno, 200)
+    for x in range(100, 1900, 14):                         # riga di puntini sotto le lettere
+        disegno.ellipse([x, 238, x + 6, 244], fill=0)
+    disegno.line([(100, 450), (1900, 450)], fill=0, width=3)   # riga continua del modulo
+    pulita = np.asarray(app._senza_righe(img, DPI))
+    assert (pulita[236:247, 1300:1900] < 128).mean() < 0.01   # puntini fuori dalle lettere: via
+    assert (pulita[445:456, 100:1900] < 128).mean() < 0.01    # riga continua: via
+    assert (pulita[200:236, 200:245] < 128).mean() > 0.95     # lettera intatta sopra la riga
+
+
+def test_pagina_senza_righe_non_cambia():
+    img = Image.new("L", (1200, 400), 255)
+    _lettere(ImageDraw.Draw(img), 150, n=10)
+    assert app._senza_righe(img, DPI) is img
+
+
+def test_puntini_degli_aghi_diventano_tratti_pieni():
+    img = Image.new("L", (800, 400), 255)
+    disegno = ImageDraw.Draw(img)
+    for x in range(200, 260, 4):                           # una "lettera" fatta di puntini
+        for y in range(150, 210, 4):
+            disegno.ellipse([x, y, x + 2, y + 2], fill=0)
+    from PIL import ImageFilter
+    unita = app._aghi_uniti(img.filter(ImageFilter.GaussianBlur(1)))   # come la stampa scansionata
+    assert unita.size == (400, 200)
+    assert (np.asarray(unita)[76:104, 101:129] == 0).mean() > 0.8
+
+
+def _parola(testo, conf):
+    return {"text": testo, "conf": conf}
+
+
+def test_lettura_debole():
+    buone = [_parola("Garanzia", 91)] * 8
+    assert not app._lettura_debole(buone + [_parola("§", 20)] * 2)
+    assert app._lettura_debole(buone[:2] + [_parola("=", 40)] * 30)   # rumore su tutta la pagina
+    assert not app._lettura_debole([])
+
+
+def test_lettura_debole_riletta_anche_senza_testo_fuori(monkeypatch):
+    """Su una stampa ad aghi non resta inchiostro "non letto": l'OCR
+    restituisce parole sbagliate. La lettura debole si rilegge comunque e
+    vince quella con più caratteri letti con sicurezza."""
+    monkeypatch.setattr(app, "_testo_non_letto", lambda *a: [])
+    debole = ([_parola("=", 40)] * 30 + [_parola("ab", 80)], [], "img", 0)
+    migliore = ([_parola("Garanzia", 88)] * 6, [], "img", 0)
+    peggiore = ([_parola("x", 20)] * 3, [], "img", 0)
+    scelta = app._migliore_lettura(debole, [lambda: peggiore, lambda: migliore], DPI, anche_se_debole=True)
+    assert scelta[0] == migliore[0]
+    # senza l'opzione (modalità automatica) la lettura resta com'è
+    assert app._migliore_lettura(debole, [lambda: migliore], DPI)[0] == debole[0]
+
+
+@pytest.mark.parametrize("testo,atteso", [
+    ("IBAN 7724 QI12 3412 3450 009C 0987 654 ZANELLA", "7724 QI12 3412 3450 009C 0987 654"),
+    ("Q912 3412 3456 0390 0387 654 CONTO", "Q912 3412 3456 0390 0387 654"),
+])
+def test_iban_a_gruppi_letto_male_dalla_stampa_ad_aghi(testo, atteso):
+    assert _testi(app.ItIbanRecognizer(), testo, "IBAN_CODE") == [atteso]
+
+
+@pytest.mark.parametrize("testo", [
+    "anni 2019 2020 2021 2022 2023 2024 e 202",   # un elenco di anni
+    "CARTA 4111 1111 1111 1111 scad",
+    "ABCD EFGH IJKL MNOP QRST UVW",
+])
+def test_gruppi_che_non_sono_iban(testo):
+    assert app.ItIbanRecognizer().analyze(testo, ["IBAN_CODE"]) == []
