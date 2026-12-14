@@ -185,17 +185,17 @@ def test_senza_testo_non_letto_non_si_rilegge(monkeypatch):
     def rileggi():
         raise AssertionError("non deve rileggere")
 
-    assert app._migliore_lettura(prima, rileggi, DPI) == (["a"], ["dubbia"], "immagine", 0)
+    assert app._migliore_lettura(prima, [rileggi], DPI) == (["a"], ["dubbia"], "immagine", 0)
 
 
 def test_si_tiene_la_lettura_che_lascia_meno_testo_fuori(monkeypatch):
     resti = {"prima": [_zona(400)], "seconda": [_zona(50)]}
     monkeypatch.setattr(app, "_testo_non_letto", lambda img, parole, dpi: resti[img])
-    scelta = app._migliore_lettura((["poche"], [], "prima", 0), lambda: (["tante"], [], "seconda", 3), DPI)
+    scelta = app._migliore_lettura((["poche"], [], "prima", 0), [lambda: (["tante"], [], "seconda", 3)], DPI)
     assert scelta == (["tante"], [_zona(50)], "seconda", 3)      # il resto viene comunque segnalato
 
     resti["seconda"] = [_zona(900)]
-    scelta = app._migliore_lettura((["poche"], [], "prima", 0), lambda: (["tante"], [], "seconda", 3), DPI)
+    scelta = app._migliore_lettura((["poche"], [], "prima", 0), [lambda: (["tante"], [], "seconda", 3)], DPI)
     assert scelta == (["poche"], [_zona(400)], "prima", 0)
 
 
@@ -205,7 +205,38 @@ def test_se_la_rilettura_fallisce_resta_la_prima_con_la_segnalazione(monkeypatch
     def rileggi():
         raise RuntimeError("tempo scaduto")
 
-    assert app._migliore_lettura((["a"], [], "prima"), rileggi, DPI) == (["a"], [_zona(400)], "prima")
+    assert app._migliore_lettura((["a"], [], "prima"), [rileggi], DPI) == (["a"], [_zona(400)], "prima")
+
+
+def test_le_riletture_si_provano_in_ordine_finche_resta_testo(monkeypatch):
+    """Ogni pulizia si prova solo se la migliore lettura finora lascia
+    ancora testo fuori; il testo non letto si misura sempre sull'immagine
+    di riferimento (l'originale), non su quella ripulita."""
+    resti = {"prima": [_zona(400)], "righe": [_zona(100)], "aghi": []}
+    misurate = []
+
+    def non_letto(img, parole, dpi):
+        misurate.append(img)
+        return resti[img]
+
+    monkeypatch.setattr(app, "_testo_non_letto", non_letto)
+    provate = []
+
+    def rilettura(nome):
+        def rileggi():
+            provate.append(nome)
+            return [nome], [], "pulita-" + nome, 0
+        return rileggi
+
+    def mai():
+        raise AssertionError("non serve: non resta testo da leggere")
+
+    scelta = app._migliore_lettura(
+        (["prima"], [], "pulita-prima", 0), [rilettura("righe"), rilettura("aghi"), mai], DPI,
+        riferimento=lambda lettura: lettura[0][0])
+    assert provate == ["righe", "aghi"]
+    assert misurate == ["prima", "righe", "aghi"]
+    assert scelta == (["aghi"], [], "pulita-aghi", 0)
 
 
 @serve_ocr

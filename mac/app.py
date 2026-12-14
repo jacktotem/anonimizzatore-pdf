@@ -2121,6 +2121,13 @@ class ItIbanRecognizer(EntityRecognizer):
         rf"|{_INIZIO}[ |]{{1,3}}[0-9OIl]{{2}}[ |]{{1,3}}[A-Z][ |]{{1,3}}[0-9OIlSB]{{5}}[ |]{{1,3}}[0-9OIlSB]{{5}}"
         r"[ |]{1,3}[A-Z0-9]{8,12}(?![A-Za-z0-9])"
     )
+    # Stampe ad aghi: l'IBAN a gruppi di quattro esce con qualche carattere
+    # sbagliato, spesso proprio "IT" ("7724 QI12 3412 ..."). La sequenza di
+    # cinque o sei gruppi da quattro più uno da tre, quasi tutta di cifre,
+    # ha comunque la forma inconfondibile dell'IBAN italiano.
+    REGEX_GRUPPI = re.compile(
+        r"(?<![A-Za-z0-9])(?:[A-Z0-9]{4} ){5,6}[A-Z0-9]{3}(?![A-Za-z0-9])"
+    )
     SCORE = 0.6
 
     def __init__(self):
@@ -2137,6 +2144,11 @@ class ItIbanRecognizer(EntityRecognizer):
         for m in self.REGEX.finditer(text):
             coda = m.group().replace(" ", "")[5:]
             if sum(c.isdigit() for c in coda) >= 12:      # non una sequenza di parole maiuscole
+                trovati.append(RecognizerResult(entity_type="IBAN_CODE", start=m.start(),
+                                                end=m.end(), score=self.SCORE))
+        for m in self.REGEX_GRUPPI.finditer(text):
+            if (sum(c.isdigit() for c in m.group()) >= 16
+                    and not any(r.start < m.end() and m.start() < r.end for r in trovati)):
                 trovati.append(RecognizerResult(entity_type="IBAN_CODE", start=m.start(),
                                                 end=m.end(), score=self.SCORE))
         return trovati
@@ -3632,6 +3644,93 @@ def _ripulisci_scansione(img):
     return _spiana_fondo(img).filter(ImageFilter.MedianFilter(3))
 
 
+def _soglia_otsu(grigi):
+    """Soglia che separa inchiostro e carta (Otsu), o None se non c'è contrasto."""
+    import numpy as np
+
+    conteggi = np.bincount(grigi.ravel(), minlength=256).astype(np.float64)
+    livelli = np.arange(256)
+    peso = np.cumsum(conteggi)
+    somma = np.cumsum(conteggi * livelli)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        media_scura = somma / peso
+        media_chiara = (somma[-1] - somma) / (peso[-1] - peso)
+        separazione = peso * (peso[-1] - peso) * (media_scura - media_chiara) ** 2
+    if not np.isfinite(separazione).any():
+        return None
+    soglia = int(np.nanargmax(separazione))
+    if media_chiara[soglia] - media_scura[soglia] < 40:
+        return None
+    return soglia
+
+
+def _allarga(maschera, raggio, asse):
+    """Dilatazione di una maschera booleana lungo un asse (finestra 2*raggio+1)."""
+    import numpy as np
+
+    bordo = [(0, 0), (0, 0)]
+    bordo[asse] = (raggio + 1, raggio)
+    somme = np.cumsum(np.pad(maschera, bordo), axis=asse, dtype=np.int32)
+    finestra = 2 * raggio + 1
+    if asse == 0:
+        return (somme[finestra:] - somme[:-finestra]) > 0
+    return (somme[:, finestra:] - somme[:, :-finestra]) > 0
+
+
+def _stringi(maschera, raggio, asse):
+    """Erosione lungo un asse: il contrario della dilatazione dello sfondo."""
+    return ~_allarga(~maschera, raggio, asse)
+
+
+def _senza_righe(img, dpi):
+    """
+    Toglie le righe orizzontali, anche puntinate, su cui è battuto il testo
+    dei moduli. Sopra una riga di puntini l'OCR vede una fila di punti e
+    salta il nome o la data che la attraversano.
+
+    Si chiudono i piccoli spazi in orizzontale (i puntini diventano una
+    linea), si tengono solo le strutture lunghe almeno 4 cm circa e
+    sottili (una riga di testo chiusa è alta come le lettere e resta), e
+    si cancella il loro inchiostro. Il resto dell'immagine non cambia.
+    """
+    import numpy as np
+
+    grigi = np.asarray(_spiana_fondo(img))
+    soglia = _soglia_otsu(grigi)
+    if soglia is None:
+        return img
+    inchiostro = grigi <= soglia
+    giunta = max(2, round(dpi / 30))        # spazio fra i puntini di una riga
+    lunga = max(20, round(dpi * 0.8))       # mezza lunghezza minima di una riga
+    spessa = max(2, round(dpi / 50))        # mezza altezza oltre la quale è testo
+    chiusa = _stringi(_allarga(inchiostro, giunta, 1), giunta, 1)
+    righe = _allarga(_stringi(chiusa, lunga, 1), lunga, 1)
+    grosse = _allarga(_stringi(righe, spessa, 0), spessa, 0)
+    da_togliere = _allarga(righe & ~grosse, 2, 0) & inchiostro
+    if not da_togliere.any():
+        return img
+    pulita = grigi.copy()
+    pulita[da_togliere] = 255
+    return Image.fromarray(pulita)
+
+
+def _aghi_uniti(img):
+    """
+    Stampe ad aghi: ogni lettera è fatta di puntini staccati che l'OCR non
+    riconosce. A metà risoluzione i puntini vicini si fondono in tratti
+    pieni; la soglia toglie poi il fondo (anche un logo ripetuto chiaro).
+    """
+    import numpy as np
+
+    piccola = _spiana_fondo(img).resize((max(1, img.width // 2), max(1, img.height // 2)),
+                                        Image.Resampling.BOX)
+    grigi = np.asarray(piccola)
+    soglia = _soglia_otsu(grigi)
+    if soglia is None:
+        return piccola
+    return Image.fromarray(np.where(grigi <= soglia, 0, 255).astype(np.uint8))
+
+
 _NL_DPI = 100               # risoluzione di lavoro del controllo
 _NL_MAX_SEQUENZE = 40000    # oltre: pagina troppo sporca per distinguere il testo
 _NL_PAROLA = 2.0            # larghezza minima di un frammento, in altezze di riga
@@ -3717,39 +3816,99 @@ def _testo_non_letto(img, parole, dpi):
     return [fitz.Rect(x0 / scala, y0 / scala, x1 / scala, y1 / scala) for x0, y0, x1, y1 in frammenti]
 
 
-def _migliore_lettura(prima, rileggi, dpi):
+_QUOTA_BUONE_MIN = 0.5      # sotto: lettura debole (stampa ad aghi, pagina rimpicciolita)
+
+
+def _parole_buone(parole):
+    """Parole lette con sicurezza: almeno due caratteri alfanumerici e confidenza >= 70."""
+    return [p for p in parole if p["conf"] >= 70 and sum(c.isalnum() for c in p["text"]) >= 2]
+
+
+def _lettura_debole(parole):
+    """
+    Su una stampa ad aghi o una pagina rimpicciolita l'OCR non lascia
+    inchiostro "non letto": restituisce parole sbagliate, o migliaia di
+    frammenti di rumore che coprono tutta la pagina. Lo si riconosce dalla
+    quota di parole lette con sicurezza: sulle pagine leggibili è sopra il
+    70%, su queste sotto il 40%.
+    """
+    return bool(parole) and len(_parole_buone(parole)) < _QUOTA_BUONE_MIN * len(parole)
+
+
+def _migliore_lettura(prima, riletture, dpi, riferimento=None, anche_se_debole=False):
     """
     `prima` è (parole, zone dubbie, immagine letta, ...). Se sull'immagine
-    resta testo non letto si riprova una volta sola con `rileggi()`, che
-    legge l'immagine ripulita; si tiene per intero la lettura che lascia
+    resta testo non letto si provano, una alla volta e finché ne resta,
+    le `riletture` (funzioni senza argomenti che leggono un'immagine
+    ripulita in modo diverso); si tiene per intero la lettura che lascia
     meno testo fuori (mai un misto: l'ordine delle parole serve al
     riconoscimento dei nomi) e ciò che resta non letto finisce tra le
     zone da verificare. Senza testo non letto la prima lettura resta
     com'è.
+
+    Il testo non letto si misura su `riferimento(lettura)`, l'immagine
+    originale nella posizione di quella lettura: una pulizia che cancella
+    inchiostro (le righe dei moduli) non deve sembrare migliore solo
+    perché ha cancellato anche del testo.
+
+    Con `anche_se_debole` si riprova anche quando non resta inchiostro
+    fuori ma la lettura è debole (_lettura_debole); a parità di testo non
+    letto vince la lettura con più caratteri letti con sicurezza.
     """
     def estensione(zone):
         return sum(z.width * z.height for z in zone)
 
-    non_letto = _testo_non_letto(prima[2], prima[0], dpi)
-    if non_letto:
+    def caratteri_buoni(lettura):
+        return sum(sum(c.isalnum() for c in p["text"]) for p in _parole_buone(lettura[0]))
+
+    def migliore(seconda, resto):
+        if estensione(resto) != estensione(non_letto):
+            return estensione(resto) < estensione(non_letto)
+        return caratteri_buoni(seconda) > caratteri_buoni(prima)
+
+    def da_rileggere(lettura, resto):
+        return bool(resto) or (anche_se_debole and _lettura_debole(lettura[0]))
+
+    immagine = riferimento or (lambda lettura: lettura[2])
+    non_letto = _testo_non_letto(immagine(prima), prima[0], dpi)
+    for rileggi in riletture:
+        if not da_rileggere(prima, non_letto):
+            break
         try:
             seconda = rileggi()
         except RuntimeError:
-            seconda = None       # resta la prima lettura, con le sue zone
-        if seconda is not None:
-            resto = _testo_non_letto(seconda[2], seconda[0], dpi)
-            if seconda[0] and estensione(resto) < estensione(non_letto):
-                prima, non_letto = seconda, resto
+            continue             # resta la lettura migliore finora, con le sue zone
+        if seconda is None or not seconda[0]:
+            continue
+        resto = _testo_non_letto(immagine(seconda), seconda[0], dpi)
+        if migliore(seconda, resto):
+            prima, non_letto = seconda, resto
     return (prima[0], list(prima[1]) + non_letto, *prima[2:])
 
 
 def _ocr_scansioni(img, dpi, lang, ritaglio):
     lettura = _lettura_scansione(img, dpi, lang, ritaglio)
     if not ritaglio:
-        # L'inclinazione si ristima sull'immagine ripulita: con un'ombra
+        def originale(lettura):
+            return (img.rotate(lettura[3], resample=Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+                    if lettura[3] else img)
+
+        def aghi():
+            # lettura a metà risoluzione, coordinate riportate alla pagina
+            parole, zone, _, angolo = _lettura_scansione(_aghi_uniti(img), max(70, dpi // 2), lang, ritaglio)
+            doppio = fitz.Matrix(2, 2)
+            for parola in parole:
+                parola["box"] = parola["box"] * doppio
+            return parole, [z * doppio for z in zone], None, angolo
+
+        # L'inclinazione si ristima su ogni immagine ripulita: con un'ombra
         # il profilo dell'inchiostro non la vede.
-        lettura = _migliore_lettura(
-            lettura, lambda: _lettura_scansione(_ripulisci_scansione(img), dpi, lang, ritaglio), dpi)
+        lettura = _migliore_lettura(lettura, [
+            lambda: _lettura_scansione(_ripulisci_scansione(img), dpi, lang, ritaglio),
+            lambda: _lettura_scansione(_senza_righe(img, dpi), dpi, lang, ritaglio),
+            aghi,
+        ], dpi, riferimento=originale, anche_se_debole=True)
+        lettura = (*lettura[:2], originale(lettura), lettura[3])
     parole, zone, preparata, angolo = lettura
     return parole, zone, preparata.size, angolo
 
@@ -3854,7 +4013,7 @@ def _ocr_page_words(src_page, dpi, lang, page_num, ui, *, profilo=False, area=No
                 pulita = _ripulisci_scansione(img)
                 return _leggi_ocr(pulita, lang, ""), [], pulita
 
-            parole, dubbi, _ = _migliore_lettura((_leggi_ocr(img, lang, ""), [], img), rileggi, dpi)
+            parole, dubbi, _ = _migliore_lettura((_leggi_ocr(img, lang, ""), [], img), [rileggi], dpi)
             dimensioni, angolo = img.size, 0
     except Exception as e:
         ui.warning(safe_error_message(f"OCR pagina {page_num}", e))
