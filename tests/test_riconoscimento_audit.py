@@ -264,12 +264,16 @@ def test_termini_senza_riscontro_riportati_negli_avvisi():
 # ------------------------------------------------------------
 
 @pytest.mark.parametrize("testo,attesi", [
-    ("residente in via Giuseppe Verdi n. 27/B, 38051 Borgo Valsugana (TN)", ["27/B", "38051"]),
-    ("con studio in Piazza Dante 3, Trento", ["3"]),
-    ("alla via delle Betulle 14, Rovereto", ["14"]),
-    ("Corso Italia, 56 80100 Napoli", ["56", "80100"]),
+    ("residente in via Giuseppe Verdi n. 27/B, 38051 Borgo Valsugana (TN)",
+     ["Giuseppe Verdi", "27/B", "38051"]),
+    ("con studio in Piazza Dante 3, Trento", ["Dante", "3"]),
+    ("alla via delle Betulle 14, Rovereto", ["delle Betulle", "14"]),
+    ("Corso Italia, 56 80100 Napoli", ["Italia", "56", "80100"]),
+    # moduli battuti a macchina, tutto maiuscolo
+    ("VIA DELLE CAMELIE N. 14 TRENTO", ["DELLE CAMELIE", "14"]),
 ])
 def test_civico_e_cap_riconosciuti(testo, attesi):
+    """Nome della via, civico e CAP: resta leggibile solo "via"."""
     rec = app.ItStreetAddressRecognizer()
     trovati = [testo[r.start:r.end] for r in rec.analyze(testo, ["IT_ADDRESS"])]
     assert trovati == attesi
